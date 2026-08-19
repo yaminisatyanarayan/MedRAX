@@ -12,9 +12,17 @@ from medrax.agent import *
 from medrax.tools import *
 from medrax.utils import *
 
+# MediBridge contribution layer: Grad-CAM explainability tool. Lives at
+# project root so the medrax/ package stays untouched.
+from heatmap_tool import HeatmapVisualizationTool
+
 warnings.filterwarnings("ignore")
 logging.set_verbosity_error()
 _ = load_dotenv()
+
+# Cap on agent reasoning iterations per query — passed via LangGraph recursion_limit
+# in interface.py. Low value keeps small local models from looping on tool calls.
+MAX_ITERATIONS = 5
 
 
 def initialize_agent(
@@ -22,9 +30,9 @@ def initialize_agent(
     tools_to_use=None,
     model_dir="/model-weights",
     temp_dir="temp",
-    device="cuda",
-    model="chatgpt-4o-latest",
-    temperature=0.7,
+    device="cpu",
+    model="qwen2.5:7b",
+    temperature=0.1,
     top_p=0.95,
     openai_kwargs={}
 ):
@@ -63,6 +71,7 @@ def initialize_agent(
         ),
         "ImageVisualizerTool": lambda: ImageVisualizerTool(),
         "DicomProcessorTool": lambda: DicomProcessorTool(temp_dir=temp_dir),
+        "HeatmapVisualizationTool": lambda: HeatmapVisualizationTool(device=device),
     }
 
     # Initialize only selected tools or all if none specified
@@ -94,15 +103,17 @@ if __name__ == "__main__":
     """
     print("Starting server...")
 
-    # Example: initialize with only specific tools
-    # Here three tools are commented out, you can uncomment them to use them
+    # MediBridge minimal toolset — only lightweight tools that run well on CPU/Apple Silicon
+    # without paid APIs or large gated weights. Heavier tools (LlavaMed, VQA, ReportGen,
+    # PhraseGrounding, Generator, Dicom) are intentionally disabled for the zero-cost setup.
     selected_tools = [
         "ImageVisualizerTool",
-        "DicomProcessorTool",
         "ChestXRayClassifierTool",
         "ChestXRaySegmentationTool",
-        "ChestXRayReportGeneratorTool",
-        "XRayVQATool",
+        "HeatmapVisualizationTool",
+        # "DicomProcessorTool",
+        # "ChestXRayReportGeneratorTool",
+        # "XRayVQATool",
         # "LlavaMedTool",
         # "XRayPhraseGroundingTool",
         # "ChestXRayGeneratorTool",
@@ -119,14 +130,18 @@ if __name__ == "__main__":
     agent, tools_dict = initialize_agent(
         "medrax/docs/system_prompts.txt",
         tools_to_use=selected_tools,
-        model_dir="/model-weights",  # Change this to the path of the model weights
-        temp_dir="temp",  # Change this to the path of the temporary directory
-        device="cuda",  # Change this to the device you want to use
-        model="gpt-4o",  # Change this to the model you want to use, e.g. gpt-4o-mini
-        temperature=0.7,
+        model_dir="model-weights",  # local path; will be auto-created on first run
+        temp_dir="temp",
+        device="cpu",  # Apple Silicon: "cpu" (safe) or "mps" (faster but may hit unsupported ops)
+        model="qwen2.5:3b",  # local Ollama model — zero cost
+        temperature=0.1,
         top_p=0.95,
-        openai_kwargs=openai_kwargs
+        openai_kwargs=openai_kwargs,
     )
+    # Expose MAX_ITERATIONS to interface.py via an attribute so the chat loop
+    # can pass it as LangGraph's recursion_limit.
+    agent.max_iterations = MAX_ITERATIONS
+
     demo = create_demo(agent, tools_dict)
 
-    demo.launch(server_name="0.0.0.0", server_port=8585, share=True)
+    demo.launch(server_name="0.0.0.0", server_port=7860, share=False)

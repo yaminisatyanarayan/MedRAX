@@ -172,3 +172,10 @@ logs/
 temp/
 
 .gradio/
+
+# Local/generated MedRAX files
+.DS_Store
+medibridge_audit.db
+reports/
+screenshots/
+test_xrays/
